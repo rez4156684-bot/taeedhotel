@@ -224,15 +224,81 @@ class WC_Admin_Approval_Gateway extends WC_Payment_Gateway {
     }
 
     /**
+     * استخراج اطلاعات رزرو هتل از JetBooking
+     */
+    private function get_booking_details($order) {
+        $booking_details = array(
+            'hotel_name' => '',
+            'room_name' => '',
+            'checkin_date' => '',
+            'checkout_date' => '',
+        );
+
+        $items = $order->get_items();
+
+        if (!empty($items)) {
+            // دریافت اولین آیتم سفارش (معمولا یک رزرو هتل است)
+            $item = reset($items);
+            $item_id = $item->get_id();
+
+            // نام هتل - ابتدا از متای JetBooking، در غیر این صورت نام محصول
+            $booking_details['hotel_name'] = wc_get_order_item_meta($item_id, '_property_name', true);
+            if (empty($booking_details['hotel_name'])) {
+                $booking_details['hotel_name'] = $item->get_name();
+            }
+
+            // نام اتاق - ابتدا از متای JetBooking، در غیر این صورت نام محصول
+            $booking_details['room_name'] = wc_get_order_item_meta($item_id, '_room_name', true);
+            if (empty($booking_details['room_name'])) {
+                $booking_details['room_name'] = $item->get_name();
+            }
+
+            // تاریخ ورود
+            $checkin = wc_get_order_item_meta($item_id, '_checkin_date', true);
+            if (!empty($checkin)) {
+                // تبدیل به تاریخ شمسی
+                $booking_details['checkin_date'] = WC_Persian_Date::format('Y/m/d', strtotime($checkin));
+            }
+
+            // تاریخ خروج
+            $checkout = wc_get_order_item_meta($item_id, '_checkout_date', true);
+            if (!empty($checkout)) {
+                // تبدیل به تاریخ شمسی
+                $booking_details['checkout_date'] = WC_Persian_Date::format('Y/m/d', strtotime($checkout));
+            }
+        }
+
+        return $booking_details;
+    }
+
+    /**
      * ارسال پیامک به مدیر
      */
     private function send_admin_sms($order) {
-        $message = sprintf(
-            "سفارش جدید #%s - %s - %s",
-            $order->get_order_number(),
-            $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
-            wc_price($order->get_total())
-        );
+        // استخراج اطلاعات رزرو هتل
+        $booking = $this->get_booking_details($order);
+
+        // اگر اطلاعات رزرو موجود است، پیام مفصل ارسال کن
+        if (!empty($booking['checkin_date']) && !empty($booking['checkout_date'])) {
+            $message = sprintf(
+                "رزرو جدید #%s\n%s\nاتاق: %s\nورود: %s\nخروج: %s\n%s - %s",
+                $order->get_order_number(),
+                $booking['hotel_name'],
+                $booking['room_name'],
+                $booking['checkin_date'],
+                $booking['checkout_date'],
+                $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
+                wc_price($order->get_total())
+            );
+        } else {
+            // اگر اطلاعات رزرو موجود نیست، پیام ساده ارسال کن
+            $message = sprintf(
+                "سفارش جدید #%s - %s - %s",
+                $order->get_order_number(),
+                $order->get_billing_first_name() . ' ' . $order->get_billing_last_name(),
+                wc_price($order->get_total())
+            );
+        }
 
         // استفاده از هوک برای افزونه‌های پیامک
         do_action('wc_admin_approval_send_sms', $this->admin_phone, $message, $order);
